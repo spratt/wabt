@@ -406,6 +406,11 @@ class BinaryReaderIR : public BinaryReaderNop {
 
   CodeMetadataExprQueue code_metadata_queue_;
   std::string_view current_metadata_name_;
+
+  // Byte offset of the most recently read opcode, captured in OnOpcode().
+  // Used by AppendExpr() so that loc.offset points at the opcode byte itself
+  // rather than past the instruction's immediates.
+  size_t opcode_offset_ = 0;
 };
 
 BinaryReaderIR::BinaryReaderIR(Module* out_module,
@@ -475,7 +480,12 @@ Result BinaryReaderIR::TopLabelExpr(LabelNode** label, Expr** expr) {
 }
 
 Result BinaryReaderIR::AppendExpr(std::unique_ptr<Expr> expr) {
-  expr->loc = GetLocation();
+  // Use opcode_offset_ (set in OnOpcode) so loc.offset points at the opcode
+  // byte, not past the instruction's immediates.
+  Location loc;
+  loc.filename = filename_;
+  loc.offset = opcode_offset_;
+  expr->loc = loc;
   LabelNode* label;
   CHECK_RESULT(TopLabel(&label));
   label->exprs->push_back(std::move(expr));
@@ -834,8 +844,19 @@ Result BinaryReaderIR::OnLocalDecl(Index decl_index, Index count, Type type) {
 }
 
 Result BinaryReaderIR::OnOpcode(Opcode opcode) {
+  // state->offset is 1 past the opcode byte (ReadOpcode already consumed it).
+  // For prefix opcodes the LEB128 sub-opcode has also been consumed, but we
+  // still want the offset of the prefix byte itself.
+  opcode_offset_ = state->offset - 1;
+  if (opcode.HasPrefix()) {
+    // Prefix byte + LEB128 sub-opcode were read; back up to the prefix byte.
+    // The prefix byte is always 1 byte before the sub-opcode encoding.
+    // GetLength() returns total encoding length including prefix.
+    opcode_offset_ = state->offset - opcode.GetLength();
+  }
+
   std::unique_ptr<CodeMetadataExpr> metadata =
-      code_metadata_queue_.pop_match(current_func_, GetLocation().offset - 1);
+      code_metadata_queue_.pop_match(current_func_, opcode_offset_);
   if (metadata) {
     return AppendExpr(std::move(metadata));
   }

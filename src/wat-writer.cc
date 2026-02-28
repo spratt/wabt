@@ -181,6 +181,9 @@ class WatWriter : ModuleContext {
   void BuildInlineImportMap();
   void WriteInlineImport(ExternalKind, Index);
 
+  void RecordOffset(const Expr* expr);
+  void WriteOffsetMap();
+
   const WriteWatOptions& options_;
   Stream* stream_ = nullptr;
   Result result_ = Result::Ok;
@@ -199,6 +202,10 @@ class WatWriter : ModuleContext {
   Index tag_index_ = 0;
   Index data_segment_index_ = 0;
   Index elem_segment_index_ = 0;
+
+  // Offset map tracking: WAT output line → WASM binary byte offset.
+  int current_line_ = 1;
+  std::vector<std::pair<int, size_t>> offset_map_;
 };
 
 void WatWriter::Indent() {
@@ -233,6 +240,7 @@ void WatWriter::WriteNextChar() {
     case NextChar::Newline:
     case NextChar::ForceNewline:
       stream_->WriteChar('\n');
+      current_line_++;
       WriteIndent();
       break;
     case NextChar::None:
@@ -633,21 +641,25 @@ class WatWriter::ExprVisitorDelegate : public ExprVisitor::Delegate {
 };
 
 Result WatWriter::ExprVisitorDelegate::OnBinaryExpr(BinaryExpr* expr) {
+  writer_->RecordOffset(expr);
   writer_->WritePutsNewline(expr->opcode.GetName());
   return Result::Ok;
 }
 
 Result WatWriter::ExprVisitorDelegate::OnTernaryExpr(TernaryExpr* expr) {
+  writer_->RecordOffset(expr);
   writer_->WritePutsNewline(expr->opcode.GetName());
   return Result::Ok;
 }
 
 Result WatWriter::ExprVisitorDelegate::OnQuaternaryExpr(QuaternaryExpr* expr) {
+  writer_->RecordOffset(expr);
   writer_->WritePutsNewline(expr->opcode.GetName());
   return Result::Ok;
 }
 
 Result WatWriter::ExprVisitorDelegate::BeginBlockExpr(BlockExpr* expr) {
+  writer_->RecordOffset(expr);
   writer_->WriteBeginBlock(LabelType::Block, expr->block,
                            Opcode::Block_Opcode.GetName());
   return Result::Ok;
@@ -659,12 +671,14 @@ Result WatWriter::ExprVisitorDelegate::EndBlockExpr(BlockExpr* expr) {
 }
 
 Result WatWriter::ExprVisitorDelegate::OnBrExpr(BrExpr* expr) {
+  writer_->RecordOffset(expr);
   writer_->WritePutsSpace(Opcode::Br_Opcode.GetName());
   writer_->WriteBrVar(expr->var, NextChar::Newline);
   return Result::Ok;
 }
 
 Result WatWriter::ExprVisitorDelegate::OnBrIfExpr(BrIfExpr* expr) {
+  writer_->RecordOffset(expr);
   writer_->WritePutsSpace(Opcode::BrIf_Opcode.GetName());
   writer_->WriteBrVar(expr->var, NextChar::Newline);
   return Result::Ok;
@@ -672,18 +686,21 @@ Result WatWriter::ExprVisitorDelegate::OnBrIfExpr(BrIfExpr* expr) {
 
 Result WatWriter::ExprVisitorDelegate::OnBrOnNonNullExpr(
     BrOnNonNullExpr* expr) {
+  writer_->RecordOffset(expr);
   writer_->WritePutsSpace(Opcode::BrOnNonNull_Opcode.GetName());
   writer_->WriteBrVar(expr->var, NextChar::Newline);
   return Result::Ok;
 }
 
 Result WatWriter::ExprVisitorDelegate::OnBrOnNullExpr(BrOnNullExpr* expr) {
+  writer_->RecordOffset(expr);
   writer_->WritePutsSpace(Opcode::BrOnNull_Opcode.GetName());
   writer_->WriteBrVar(expr->var, NextChar::Newline);
   return Result::Ok;
 }
 
 Result WatWriter::ExprVisitorDelegate::OnBrTableExpr(BrTableExpr* expr) {
+  writer_->RecordOffset(expr);
   writer_->WritePutsSpace(Opcode::BrTable_Opcode.GetName());
   for (const Var& var : expr->targets) {
     writer_->WriteBrVar(var, NextChar::Space);
@@ -693,6 +710,7 @@ Result WatWriter::ExprVisitorDelegate::OnBrTableExpr(BrTableExpr* expr) {
 }
 
 Result WatWriter::ExprVisitorDelegate::OnCallExpr(CallExpr* expr) {
+  writer_->RecordOffset(expr);
   writer_->WritePutsSpace(Opcode::Call_Opcode.GetName());
   writer_->WriteVar(expr->var, NextChar::Newline);
   return Result::Ok;
@@ -700,6 +718,7 @@ Result WatWriter::ExprVisitorDelegate::OnCallExpr(CallExpr* expr) {
 
 Result WatWriter::ExprVisitorDelegate::OnCallIndirectExpr(
     CallIndirectExpr* expr) {
+  writer_->RecordOffset(expr);
   writer_->WritePutsSpace(Opcode::CallIndirect_Opcode.GetName());
   writer_->WriteVarUnlessZero(expr->table, NextChar::Space);
   writer_->WriteOpenSpace("type");
@@ -713,6 +732,7 @@ Result WatWriter::ExprVisitorDelegate::OnCallIndirectExpr(
 }
 
 Result WatWriter::ExprVisitorDelegate::OnCallRefExpr(CallRefExpr* expr) {
+  writer_->RecordOffset(expr);
   writer_->WritePutsSpace(Opcode::CallRef_Opcode.GetName());
   writer_->WriteVar(expr->sig_type, NextChar::Newline);
   return Result::Ok;
@@ -720,6 +740,7 @@ Result WatWriter::ExprVisitorDelegate::OnCallRefExpr(CallRefExpr* expr) {
 
 Result WatWriter::ExprVisitorDelegate::OnCodeMetadataExpr(
     CodeMetadataExpr* expr) {
+  writer_->RecordOffset(expr);
   writer_->WriteOpen("@metadata.code.", NextChar::None);
   writer_->WriteDataWithNextChar(expr->name.data(), expr->name.size());
   writer_->WritePutc(' ');
@@ -729,38 +750,45 @@ Result WatWriter::ExprVisitorDelegate::OnCodeMetadataExpr(
 }
 
 Result WatWriter::ExprVisitorDelegate::OnCompareExpr(CompareExpr* expr) {
+  writer_->RecordOffset(expr);
   writer_->WritePutsNewline(expr->opcode.GetName());
   return Result::Ok;
 }
 
 Result WatWriter::ExprVisitorDelegate::OnConstExpr(ConstExpr* expr) {
+  writer_->RecordOffset(expr);
   writer_->WriteConst(expr->const_);
   return Result::Ok;
 }
 
 Result WatWriter::ExprVisitorDelegate::OnConvertExpr(ConvertExpr* expr) {
+  writer_->RecordOffset(expr);
   writer_->WritePutsNewline(expr->opcode.GetName());
   return Result::Ok;
 }
 
 Result WatWriter::ExprVisitorDelegate::OnDropExpr(DropExpr* expr) {
+  writer_->RecordOffset(expr);
   writer_->WritePutsNewline(Opcode::Drop_Opcode.GetName());
   return Result::Ok;
 }
 
 Result WatWriter::ExprVisitorDelegate::OnGlobalGetExpr(GlobalGetExpr* expr) {
+  writer_->RecordOffset(expr);
   writer_->WritePutsSpace(Opcode::GlobalGet_Opcode.GetName());
   writer_->WriteVar(expr->var, NextChar::Newline);
   return Result::Ok;
 }
 
 Result WatWriter::ExprVisitorDelegate::OnGlobalSetExpr(GlobalSetExpr* expr) {
+  writer_->RecordOffset(expr);
   writer_->WritePutsSpace(Opcode::GlobalSet_Opcode.GetName());
   writer_->WriteVar(expr->var, NextChar::Newline);
   return Result::Ok;
 }
 
 Result WatWriter::ExprVisitorDelegate::BeginIfExpr(IfExpr* expr) {
+  writer_->RecordOffset(expr);
   writer_->WriteBeginBlock(LabelType::If, expr->true_,
                            Opcode::If_Opcode.GetName());
   return Result::Ok;
@@ -782,29 +810,34 @@ Result WatWriter::ExprVisitorDelegate::EndIfExpr(IfExpr* expr) {
 }
 
 Result WatWriter::ExprVisitorDelegate::OnLoadExpr(LoadExpr* expr) {
+  writer_->RecordOffset(expr);
   writer_->WriteMemoryLoadStoreExpr<LoadExpr>(expr);
   return Result::Ok;
 }
 
 Result WatWriter::ExprVisitorDelegate::OnLocalGetExpr(LocalGetExpr* expr) {
+  writer_->RecordOffset(expr);
   writer_->WritePutsSpace(Opcode::LocalGet_Opcode.GetName());
   writer_->WriteVar(expr->var, NextChar::Newline);
   return Result::Ok;
 }
 
 Result WatWriter::ExprVisitorDelegate::OnLocalSetExpr(LocalSetExpr* expr) {
+  writer_->RecordOffset(expr);
   writer_->WritePutsSpace(Opcode::LocalSet_Opcode.GetName());
   writer_->WriteVar(expr->var, NextChar::Newline);
   return Result::Ok;
 }
 
 Result WatWriter::ExprVisitorDelegate::OnLocalTeeExpr(LocalTeeExpr* expr) {
+  writer_->RecordOffset(expr);
   writer_->WritePutsSpace(Opcode::LocalTee_Opcode.GetName());
   writer_->WriteVar(expr->var, NextChar::Newline);
   return Result::Ok;
 }
 
 Result WatWriter::ExprVisitorDelegate::BeginLoopExpr(LoopExpr* expr) {
+  writer_->RecordOffset(expr);
   writer_->WriteBeginBlock(LabelType::Loop, expr->block,
                            Opcode::Loop_Opcode.GetName());
   return Result::Ok;
@@ -816,6 +849,7 @@ Result WatWriter::ExprVisitorDelegate::EndLoopExpr(LoopExpr* expr) {
 }
 
 Result WatWriter::ExprVisitorDelegate::OnMemoryCopyExpr(MemoryCopyExpr* expr) {
+  writer_->RecordOffset(expr);
   writer_->WritePutsSpace(Opcode::MemoryCopy_Opcode.GetName());
   writer_->WriteTwoMemoryVarsUnlessBothZero(expr->destmemidx, expr->srcmemidx,
                                             NextChar::Space);
@@ -824,12 +858,14 @@ Result WatWriter::ExprVisitorDelegate::OnMemoryCopyExpr(MemoryCopyExpr* expr) {
 }
 
 Result WatWriter::ExprVisitorDelegate::OnDataDropExpr(DataDropExpr* expr) {
+  writer_->RecordOffset(expr);
   writer_->WritePutsSpace(Opcode::DataDrop_Opcode.GetName());
   writer_->WriteVar(expr->var, NextChar::Newline);
   return Result::Ok;
 }
 
 Result WatWriter::ExprVisitorDelegate::OnMemoryFillExpr(MemoryFillExpr* expr) {
+  writer_->RecordOffset(expr);
   writer_->WritePutsSpace(Opcode::MemoryFill_Opcode.GetName());
   writer_->WriteMemoryVarUnlessZero(expr->memidx, NextChar::Space);
   writer_->WriteNewline(NO_FORCE_NEWLINE);
@@ -837,6 +873,7 @@ Result WatWriter::ExprVisitorDelegate::OnMemoryFillExpr(MemoryFillExpr* expr) {
 }
 
 Result WatWriter::ExprVisitorDelegate::OnMemoryGrowExpr(MemoryGrowExpr* expr) {
+  writer_->RecordOffset(expr);
   writer_->WritePutsSpace(Opcode::MemoryGrow_Opcode.GetName());
   writer_->WriteMemoryVarUnlessZero(expr->memidx, NextChar::Space);
   writer_->WriteNewline(NO_FORCE_NEWLINE);
@@ -844,6 +881,7 @@ Result WatWriter::ExprVisitorDelegate::OnMemoryGrowExpr(MemoryGrowExpr* expr) {
 }
 
 Result WatWriter::ExprVisitorDelegate::OnMemorySizeExpr(MemorySizeExpr* expr) {
+  writer_->RecordOffset(expr);
   writer_->WritePutsSpace(Opcode::MemorySize_Opcode.GetName());
   writer_->WriteMemoryVarUnlessZero(expr->memidx, NextChar::Space);
   writer_->WriteNewline(NO_FORCE_NEWLINE);
@@ -851,6 +889,7 @@ Result WatWriter::ExprVisitorDelegate::OnMemorySizeExpr(MemorySizeExpr* expr) {
 }
 
 Result WatWriter::ExprVisitorDelegate::OnMemoryInitExpr(MemoryInitExpr* expr) {
+  writer_->RecordOffset(expr);
   writer_->WritePutsSpace(Opcode::MemoryInit_Opcode.GetName());
   writer_->WriteVar(expr->var, NextChar::Space);
   writer_->WriteMemoryVarUnlessZero(expr->memidx, NextChar::Space);
@@ -859,6 +898,7 @@ Result WatWriter::ExprVisitorDelegate::OnMemoryInitExpr(MemoryInitExpr* expr) {
 }
 
 Result WatWriter::ExprVisitorDelegate::OnTableCopyExpr(TableCopyExpr* expr) {
+  writer_->RecordOffset(expr);
   writer_->WritePutsSpace(Opcode::TableCopy_Opcode.GetName());
   if (!(VarIsZero(expr->dst_table) && VarIsZero(expr->src_table))) {
     writer_->WriteVar(expr->dst_table, NextChar::Space);
@@ -869,12 +909,14 @@ Result WatWriter::ExprVisitorDelegate::OnTableCopyExpr(TableCopyExpr* expr) {
 }
 
 Result WatWriter::ExprVisitorDelegate::OnElemDropExpr(ElemDropExpr* expr) {
+  writer_->RecordOffset(expr);
   writer_->WritePutsSpace(Opcode::ElemDrop_Opcode.GetName());
   writer_->WriteVar(expr->var, NextChar::Newline);
   return Result::Ok;
 }
 
 Result WatWriter::ExprVisitorDelegate::OnTableInitExpr(TableInitExpr* expr) {
+  writer_->RecordOffset(expr);
   writer_->WritePutsSpace(Opcode::TableInit_Opcode.GetName());
   writer_->WriteVarUnlessZero(expr->table_index, NextChar::Space);
   writer_->WriteVar(expr->segment_index, NextChar::Newline);
@@ -882,30 +924,35 @@ Result WatWriter::ExprVisitorDelegate::OnTableInitExpr(TableInitExpr* expr) {
 }
 
 Result WatWriter::ExprVisitorDelegate::OnTableGetExpr(TableGetExpr* expr) {
+  writer_->RecordOffset(expr);
   writer_->WritePutsSpace(Opcode::TableGet_Opcode.GetName());
   writer_->WriteVar(expr->var, NextChar::Newline);
   return Result::Ok;
 }
 
 Result WatWriter::ExprVisitorDelegate::OnTableSetExpr(TableSetExpr* expr) {
+  writer_->RecordOffset(expr);
   writer_->WritePutsSpace(Opcode::TableSet_Opcode.GetName());
   writer_->WriteVar(expr->var, NextChar::Newline);
   return Result::Ok;
 }
 
 Result WatWriter::ExprVisitorDelegate::OnTableGrowExpr(TableGrowExpr* expr) {
+  writer_->RecordOffset(expr);
   writer_->WritePutsSpace(Opcode::TableGrow_Opcode.GetName());
   writer_->WriteVar(expr->var, NextChar::Newline);
   return Result::Ok;
 }
 
 Result WatWriter::ExprVisitorDelegate::OnTableSizeExpr(TableSizeExpr* expr) {
+  writer_->RecordOffset(expr);
   writer_->WritePutsSpace(Opcode::TableSize_Opcode.GetName());
   writer_->WriteVar(expr->var, NextChar::Newline);
   return Result::Ok;
 }
 
 Result WatWriter::ExprVisitorDelegate::OnTableFillExpr(TableFillExpr* expr) {
+  writer_->RecordOffset(expr);
   writer_->WritePutsSpace(Opcode::TableFill_Opcode.GetName());
   writer_->WriteVar(expr->var, NextChar::Newline);
   return Result::Ok;
@@ -913,17 +960,20 @@ Result WatWriter::ExprVisitorDelegate::OnTableFillExpr(TableFillExpr* expr) {
 
 Result WatWriter::ExprVisitorDelegate::OnRefAsNonNullExpr(
     RefAsNonNullExpr* expr) {
+  writer_->RecordOffset(expr);
   writer_->WritePutsNewline(Opcode::RefAsNonNull_Opcode.GetName());
   return Result::Ok;
 }
 
 Result WatWriter::ExprVisitorDelegate::OnRefFuncExpr(RefFuncExpr* expr) {
+  writer_->RecordOffset(expr);
   writer_->WritePutsSpace(Opcode::RefFunc_Opcode.GetName());
   writer_->WriteVar(expr->var, NextChar::Newline);
   return Result::Ok;
 }
 
 Result WatWriter::ExprVisitorDelegate::OnRefNullExpr(RefNullExpr* expr) {
+  writer_->RecordOffset(expr);
   writer_->WritePutsSpace(Opcode::RefNull_Opcode.GetName());
   if (expr->type.opt_type() != Type::RefNull) {
     assert(!Type(expr->type.opt_type()).IsReferenceWithIndex());
@@ -935,21 +985,25 @@ Result WatWriter::ExprVisitorDelegate::OnRefNullExpr(RefNullExpr* expr) {
 }
 
 Result WatWriter::ExprVisitorDelegate::OnRefIsNullExpr(RefIsNullExpr* expr) {
+  writer_->RecordOffset(expr);
   writer_->WritePutsNewline(Opcode::RefIsNull_Opcode.GetName());
   return Result::Ok;
 }
 
 Result WatWriter::ExprVisitorDelegate::OnNopExpr(NopExpr* expr) {
+  writer_->RecordOffset(expr);
   writer_->WritePutsNewline(Opcode::Nop_Opcode.GetName());
   return Result::Ok;
 }
 
 Result WatWriter::ExprVisitorDelegate::OnReturnExpr(ReturnExpr* expr) {
+  writer_->RecordOffset(expr);
   writer_->WritePutsNewline(Opcode::Return_Opcode.GetName());
   return Result::Ok;
 }
 
 Result WatWriter::ExprVisitorDelegate::OnReturnCallExpr(ReturnCallExpr* expr) {
+  writer_->RecordOffset(expr);
   writer_->WritePutsSpace(Opcode::ReturnCall_Opcode.GetName());
   writer_->WriteVar(expr->var, NextChar::Newline);
   return Result::Ok;
@@ -957,6 +1011,7 @@ Result WatWriter::ExprVisitorDelegate::OnReturnCallExpr(ReturnCallExpr* expr) {
 
 Result WatWriter::ExprVisitorDelegate::OnReturnCallIndirectExpr(
     ReturnCallIndirectExpr* expr) {
+  writer_->RecordOffset(expr);
   writer_->WritePutsSpace(Opcode::ReturnCallIndirect_Opcode.GetName());
   writer_->WriteOpenSpace("type");
   const auto type_var =
@@ -970,12 +1025,14 @@ Result WatWriter::ExprVisitorDelegate::OnReturnCallIndirectExpr(
 
 Result WatWriter::ExprVisitorDelegate::OnReturnCallRefExpr(
     ReturnCallRefExpr* expr) {
+  writer_->RecordOffset(expr);
   writer_->WritePutsSpace(Opcode::ReturnCallRef_Opcode.GetName());
   writer_->WriteVar(expr->sig_type, NextChar::Newline);
   return Result::Ok;
 }
 
 Result WatWriter::ExprVisitorDelegate::OnSelectExpr(SelectExpr* expr) {
+  writer_->RecordOffset(expr);
   writer_->WritePutsSpace(Opcode::Select_Opcode.GetName());
   if (!expr->result_type.empty()) {
     writer_->WriteTypes(expr->result_type, "result");
@@ -985,22 +1042,26 @@ Result WatWriter::ExprVisitorDelegate::OnSelectExpr(SelectExpr* expr) {
 }
 
 Result WatWriter::ExprVisitorDelegate::OnStoreExpr(StoreExpr* expr) {
+  writer_->RecordOffset(expr);
   writer_->WriteMemoryLoadStoreExpr<StoreExpr>(expr);
   return Result::Ok;
 }
 
 Result WatWriter::ExprVisitorDelegate::OnUnaryExpr(UnaryExpr* expr) {
+  writer_->RecordOffset(expr);
   writer_->WritePutsNewline(expr->opcode.GetName());
   return Result::Ok;
 }
 
 Result WatWriter::ExprVisitorDelegate::OnUnreachableExpr(
     UnreachableExpr* expr) {
+  writer_->RecordOffset(expr);
   writer_->WritePutsNewline(Opcode::Unreachable_Opcode.GetName());
   return Result::Ok;
 }
 
 Result WatWriter::ExprVisitorDelegate::BeginTryTableExpr(TryTableExpr* expr) {
+  writer_->RecordOffset(expr);
   // copied from WriteBeginBlock, try_table needs to push label *after*
   // writing catches
   writer_->WritePutsSpace(Opcode::TryTable_Opcode.GetName());
@@ -1047,6 +1108,7 @@ Result WatWriter::ExprVisitorDelegate::EndTryTableExpr(TryTableExpr* expr) {
 }
 
 Result WatWriter::ExprVisitorDelegate::BeginTryExpr(TryExpr* expr) {
+  writer_->RecordOffset(expr);
   writer_->WriteBeginBlock(LabelType::Try, expr->block,
                            Opcode::Try_Opcode.GetName());
   return Result::Ok;
@@ -1067,6 +1129,7 @@ Result WatWriter::ExprVisitorDelegate::OnCatchExpr(TryExpr* expr,
 }
 
 Result WatWriter::ExprVisitorDelegate::OnDelegateExpr(TryExpr* expr) {
+  writer_->RecordOffset(expr);
   writer_->Dedent();
   writer_->EndBlock();
   writer_->WritePutsSpace(Opcode::Delegate_Opcode.GetName());
@@ -1080,29 +1143,34 @@ Result WatWriter::ExprVisitorDelegate::EndTryExpr(TryExpr* expr) {
 }
 
 Result WatWriter::ExprVisitorDelegate::OnThrowExpr(ThrowExpr* expr) {
+  writer_->RecordOffset(expr);
   writer_->WritePutsSpace(Opcode::Throw_Opcode.GetName());
   writer_->WriteVar(expr->var, NextChar::Newline);
   return Result::Ok;
 }
 
 Result WatWriter::ExprVisitorDelegate::OnThrowRefExpr(ThrowRefExpr* expr) {
+  writer_->RecordOffset(expr);
   writer_->WritePutsNewline(Opcode::ThrowRef_Opcode.GetName());
   return Result::Ok;
 }
 
 Result WatWriter::ExprVisitorDelegate::OnRethrowExpr(RethrowExpr* expr) {
+  writer_->RecordOffset(expr);
   writer_->WritePutsSpace(Opcode::Rethrow_Opcode.GetName());
   writer_->WriteBrVar(expr->var, NextChar::Newline);
   return Result::Ok;
 }
 
 Result WatWriter::ExprVisitorDelegate::OnAtomicWaitExpr(AtomicWaitExpr* expr) {
+  writer_->RecordOffset(expr);
   writer_->WriteLoadStoreExpr<AtomicWaitExpr>(expr);
   return Result::Ok;
 }
 
 Result WatWriter::ExprVisitorDelegate::OnAtomicFenceExpr(
     AtomicFenceExpr* expr) {
+  writer_->RecordOffset(expr);
   assert(expr->consistency_model == 0);
   writer_->WritePutsNewline(Opcode::AtomicFence_Opcode.GetName());
   return Result::Ok;
@@ -1110,33 +1178,39 @@ Result WatWriter::ExprVisitorDelegate::OnAtomicFenceExpr(
 
 Result WatWriter::ExprVisitorDelegate::OnAtomicNotifyExpr(
     AtomicNotifyExpr* expr) {
+  writer_->RecordOffset(expr);
   writer_->WriteLoadStoreExpr<AtomicNotifyExpr>(expr);
   return Result::Ok;
 }
 
 Result WatWriter::ExprVisitorDelegate::OnAtomicLoadExpr(AtomicLoadExpr* expr) {
+  writer_->RecordOffset(expr);
   writer_->WriteLoadStoreExpr<AtomicLoadExpr>(expr);
   return Result::Ok;
 }
 
 Result WatWriter::ExprVisitorDelegate::OnAtomicStoreExpr(
     AtomicStoreExpr* expr) {
+  writer_->RecordOffset(expr);
   writer_->WriteLoadStoreExpr<AtomicStoreExpr>(expr);
   return Result::Ok;
 }
 
 Result WatWriter::ExprVisitorDelegate::OnAtomicRmwExpr(AtomicRmwExpr* expr) {
+  writer_->RecordOffset(expr);
   writer_->WriteLoadStoreExpr<AtomicRmwExpr>(expr);
   return Result::Ok;
 }
 
 Result WatWriter::ExprVisitorDelegate::OnAtomicRmwCmpxchgExpr(
     AtomicRmwCmpxchgExpr* expr) {
+  writer_->RecordOffset(expr);
   writer_->WriteLoadStoreExpr<AtomicRmwCmpxchgExpr>(expr);
   return Result::Ok;
 }
 
 Result WatWriter::ExprVisitorDelegate::OnSimdLaneOpExpr(SimdLaneOpExpr* expr) {
+  writer_->RecordOffset(expr);
   writer_->WritePutsSpace(expr->opcode.GetName());
   writer_->Writef("%" PRIu64, (expr->val));
   writer_->WriteNewline(NO_FORCE_NEWLINE);
@@ -1145,6 +1219,7 @@ Result WatWriter::ExprVisitorDelegate::OnSimdLaneOpExpr(SimdLaneOpExpr* expr) {
 
 Result WatWriter::ExprVisitorDelegate::OnSimdLoadLaneExpr(
     SimdLoadLaneExpr* expr) {
+  writer_->RecordOffset(expr);
   writer_->WritePutsSpace(expr->opcode.GetName());
   writer_->WriteMemoryVarUnlessZero(expr->memidx, NextChar::Space);
   if (expr->offset) {
@@ -1160,6 +1235,7 @@ Result WatWriter::ExprVisitorDelegate::OnSimdLoadLaneExpr(
 
 Result WatWriter::ExprVisitorDelegate::OnSimdStoreLaneExpr(
     SimdStoreLaneExpr* expr) {
+  writer_->RecordOffset(expr);
   writer_->WritePutsSpace(expr->opcode.GetName());
   writer_->WriteMemoryVarUnlessZero(expr->memidx, NextChar::Space);
   if (expr->offset) {
@@ -1175,6 +1251,7 @@ Result WatWriter::ExprVisitorDelegate::OnSimdStoreLaneExpr(
 
 Result WatWriter::ExprVisitorDelegate::OnSimdShuffleOpExpr(
     SimdShuffleOpExpr* expr) {
+  writer_->RecordOffset(expr);
   writer_->WritePutsSpace(expr->opcode.GetName());
   std::array<uint8_t, 16> values = Bitcast<std::array<uint8_t, 16>>(expr->val);
   for (int32_t lane = 0; lane < 16; ++lane) {
@@ -1189,11 +1266,13 @@ Result WatWriter::ExprVisitorDelegate::OnSimdShuffleOpExpr(
 }
 
 Result WatWriter::ExprVisitorDelegate::OnLoadSplatExpr(LoadSplatExpr* expr) {
+  writer_->RecordOffset(expr);
   writer_->WriteLoadStoreExpr<LoadSplatExpr>(expr);
   return Result::Ok;
 }
 
 Result WatWriter::ExprVisitorDelegate::OnLoadZeroExpr(LoadZeroExpr* expr) {
+  writer_->RecordOffset(expr);
   writer_->WriteLoadStoreExpr<LoadZeroExpr>(expr);
   return Result::Ok;
 }
@@ -1275,6 +1354,7 @@ void WatWriter::FlushExprTree(const ExprTree& expr_tree) {
   WABT_TRACE_ARGS(FlushExprTree, "%s", GetExprTypeName(*expr_tree.expr));
   switch (expr_tree.expr->type()) {
     case ExprType::Block:
+      RecordOffset(expr_tree.expr);
       WritePuts("(", NextChar::None);
       WriteBeginBlock(LabelType::Block, cast<BlockExpr>(expr_tree.expr)->block,
                       Opcode::Block_Opcode.GetName());
@@ -1285,6 +1365,7 @@ void WatWriter::FlushExprTree(const ExprTree& expr_tree) {
       break;
 
     case ExprType::Loop:
+      RecordOffset(expr_tree.expr);
       WritePuts("(", NextChar::None);
       WriteBeginBlock(LabelType::Loop, cast<LoopExpr>(expr_tree.expr)->block,
                       Opcode::Loop_Opcode.GetName());
@@ -1296,6 +1377,7 @@ void WatWriter::FlushExprTree(const ExprTree& expr_tree) {
 
     case ExprType::If: {
       auto if_expr = cast<IfExpr>(expr_tree.expr);
+      RecordOffset(expr_tree.expr);
       WritePuts("(", NextChar::None);
       WriteBeginBlock(LabelType::If, if_expr->true_,
                       Opcode::If_Opcode.GetName());
@@ -1317,6 +1399,7 @@ void WatWriter::FlushExprTree(const ExprTree& expr_tree) {
 
     case ExprType::Try: {
       auto try_expr = cast<TryExpr>(expr_tree.expr);
+      RecordOffset(expr_tree.expr);
       WritePuts("(", NextChar::None);
       WriteBeginBlock(LabelType::Try, try_expr->block,
                       Opcode::Try_Opcode.GetName());
@@ -1358,6 +1441,7 @@ void WatWriter::FlushExprTree(const ExprTree& expr_tree) {
 
     case ExprType::TryTable: {
       auto try_table_expr = cast<TryTableExpr>(expr_tree.expr);
+      RecordOffset(expr_tree.expr);
 
       WritePuts("(", NextChar::None);
       // copied from WriteBeginBlock, try_table needs to push label *after*
@@ -1833,6 +1917,7 @@ Result WatWriter::WriteModule() {
   WriteCloseNewline();
   /* force the newline to be written */
   WriteNextChar();
+  WriteOffsetMap();
   return result_;
 }
 
@@ -1954,6 +2039,41 @@ void WatWriter::WriteInlineImport(ExternalKind kind, Index index) {
   WriteQuotedString(import->module_name, NextChar::Space);
   WriteQuotedString(import->field_name, NextChar::Space);
   WriteCloseSpace();
+}
+
+void WatWriter::RecordOffset(const Expr* expr) {
+  if (options_.offset_map_stream) {
+    // Account for the pending newline that hasn't been flushed yet.
+    int line = current_line_;
+    if (next_char_ == NextChar::Newline || next_char_ == NextChar::ForceNewline) {
+      line++;
+    }
+    offset_map_.emplace_back(line, expr->loc.offset);
+  }
+}
+
+void WatWriter::WriteOffsetMap() {
+  if (!options_.offset_map_stream) {
+    return;
+  }
+  Stream* s = options_.offset_map_stream;
+  s->WriteData("{\n  \"version\": 1,\n  \"mappings\": [\n",
+               strlen("{\n  \"version\": 1,\n  \"mappings\": [\n"));
+  for (size_t i = 0; i < offset_map_.size(); ++i) {
+    char buf[128];
+    int len;
+    if (i + 1 < offset_map_.size()) {
+      len = snprintf(buf, sizeof(buf),
+                     "    { \"watLine\": %d, \"offset\": %zu },\n",
+                     offset_map_[i].first, offset_map_[i].second);
+    } else {
+      len = snprintf(buf, sizeof(buf),
+                     "    { \"watLine\": %d, \"offset\": %zu }\n",
+                     offset_map_[i].first, offset_map_[i].second);
+    }
+    s->WriteData(buf, len);
+  }
+  s->WriteData("  ]\n}\n", strlen("  ]\n}\n"));
 }
 
 }  // end anonymous namespace

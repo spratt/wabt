@@ -32,6 +32,7 @@ struct WriteWatOptions {
   bool fold_exprs = false;  // Write folded expressions.
   bool inline_export = false;
   bool inline_import = false;
+  Stream* offset_map_stream = nullptr;  // If non-null, write JSON offset map.
 };
 
 Result WriteWat(Stream*, const Module*, const WriteWatOptions&);

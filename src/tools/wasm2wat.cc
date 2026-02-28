@@ -46,6 +46,7 @@ static bool s_read_debug_names = true;
 static bool s_fail_on_custom_section_error = true;
 static std::unique_ptr<FileStream> s_log_stream;
 static bool s_validate = true;
+static std::string s_offset_map_file;
 
 static const char s_description[] =
     R"(  Read a file in the WebAssembly binary format, and convert it to
@@ -91,6 +92,13 @@ static void ParseOptions(int argc, char** argv) {
       []() { s_generate_names = true; });
   parser.AddOption("no-check", "Don't check for invalid modules",
                    []() { s_validate = false; });
+  parser.AddOption(
+      '\0', "offset-map", "FILENAME",
+      "Write a JSON file mapping WAT line numbers to WASM byte offsets",
+      [](const char* argument) {
+        s_offset_map_file = argument;
+        ConvertBackslashToSlash(&s_offset_map_file);
+      });
   parser.AddArgument("filename", OptionParser::ArgumentCount::One,
                      [](const char* argument) {
                        s_infile = argument;
@@ -138,6 +146,12 @@ int ProgramMain(int argc, char** argv) {
         wat_options.fold_exprs = s_fold_exprs;
         wat_options.inline_import = s_inline_import;
         wat_options.inline_export = s_inline_export;
+        std::unique_ptr<FileStream> offset_map_stream;
+        if (!s_offset_map_file.empty()) {
+          offset_map_stream =
+              std::make_unique<FileStream>(s_offset_map_file);
+          wat_options.offset_map_stream = offset_map_stream.get();
+        }
         FileStream stream(!s_outfile.empty() ? FileStream(s_outfile)
                                              : FileStream(stdout));
         result = WriteWat(&stream, &module, wat_options);
